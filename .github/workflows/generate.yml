@@ -1,0 +1,61 @@
+name: 1. 전날 밤 생성 + 미리보기
+
+on:
+  schedule:
+    - cron: "0 12 * * *"  # 매일 21:00 (KST) — cron은 UTC 기준
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "만들 날짜 (YYYY-MM-DD, 비우면 내일)"
+        required: false
+      force:
+        description: "이미 있어도 새로 만들기"
+        type: boolean
+        default: false
+      hint:
+        description: "요청 사항 (예: 설날 분위기로)"
+        required: false
+  workflow_call:  # 미리보기 댓글 '/다시'에서 호출
+    inputs:
+      date: { type: string, required: true }
+      force: { type: boolean, default: true }
+      hint: { type: string, default: "" }
+      note: { type: string, default: "" }
+    secrets:
+      ANTHROPIC_API_KEY: { required: true }
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  generate:
+    concurrency:
+      group: repo-write
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: 날짜 정하기
+        id: d
+        run: |
+          D="${{ inputs.date }}"
+          [ -z "$D" ] && D="$(TZ=Asia/Seoul date -d tomorrow +%F)"
+          echo "date=$D" >> "$GITHUB_OUTPUT"
+
+      - name: 사자성어 생성 (Claude) + 카드 만들기
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEN_HINT: ${{ inputs.hint }}
+        run: python -m daily4ja.generate "${{ steps.d.outputs.date }}" ${{ inputs.force && '--force' || '' }}
+
+      - name: 저장
+        run: 'scripts/commit_push.sh "사자성어 생성: ${{ steps.d.outputs.date }}"'
+
+      - name: 미리보기 이슈 만들기/고치기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/preview_issue.sh "${{ steps.d.outputs.date }}" "${{ inputs.note }}"

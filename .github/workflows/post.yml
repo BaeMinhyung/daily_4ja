@@ -1,0 +1,87 @@
+name: 4. 아침 7시 게시
+
+on:
+  schedule:
+    # GitHub 예약 실행은 늦게 시작되는 일이 많아 06:30(KST)에 시작하고,
+    # 07:00 정각까지 기다렸다가 게시한다. (21:30 UTC = 06:30 KST)
+    - cron: "30 21 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "게시할 날짜 (YYYY-MM-DD, 비우면 오늘)"
+        required: false
+      dry_run:
+        description: "점검만 하고 실제로 게시하지 않기"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: 날짜와 미리보기 확인
+        id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          D="${{ inputs.date }}"
+          [ -z "$D" ] && D="$(TZ=Asia/Seoul date +%F)"
+          NUM="$(scripts/find_issue.sh "$D")"
+          SKIP=false
+          if [ -n "$NUM" ] && gh issue view "$NUM" --json labels --jq '.labels[].name' | grep -qx skip; then
+            SKIP=true; echo "⏸️ '/건너뛰기'가 설정되어 $D 은(는) 게시하지 않습니다."
+          fi
+          echo "date=$D" >> "$GITHUB_OUTPUT"; echo "issue=$NUM" >> "$GITHUB_OUTPUT"; echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+
+      - name: 카드가 없으면 지금 만들기 (전날 밤 생성이 실패한 경우)
+        if: steps.d.outputs.skip != 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ ! -f "cards/${{ steps.d.outputs.date }}.jpg" ]; then
+            python -m daily4ja.generate "${{ steps.d.outputs.date }}"
+            scripts/commit_push.sh "사자성어 생성(당일): ${{ steps.d.outputs.date }}"
+            sleep 60  # 공개 이미지 주소에 반영될 때까지 잠시 대기
+          fi
+
+      - name: 인스타그램에 게시
+        if: steps.d.outputs.skip != 'true'
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IMAGE_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
+          POST_DATE: ${{ steps.d.outputs.date }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          WAIT_UNTIL: ${{ github.event_name == 'schedule' && '07:00' || '' }}
+        run: python -m daily4ja.post
+
+      - name: 게시 기록 저장
+        if: steps.d.outputs.skip != 'true' && inputs.dry_run != true
+        run: 'scripts/commit_push.sh "게시 기록: ${{ steps.d.outputs.date }}"'
+
+      - name: 미리보기 이슈 닫기
+        if: always() && steps.d.outputs.issue != '' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NUM="${{ steps.d.outputs.issue }}"; D="${{ steps.d.outputs.date }}"
+          if [ "${{ steps.d.outputs.skip }}" = "true" ]; then
+            gh issue close "$NUM" --comment "⏸️ 건너뛰었습니다."
+          elif [ -f "posted/$D.json" ]; then
+            LINK="$(python -c "import json;print(json.load(open('posted/$D.json')).get('permalink',''))")"
+            gh issue close "$NUM" --comment "✅ 게시했습니다: $LINK"
+          else
+            gh issue comment "$NUM" --body "❌ 게시에 실패했습니다. Actions 기록을 확인해 주세요: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi

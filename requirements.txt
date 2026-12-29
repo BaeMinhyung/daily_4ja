@@ -1,0 +1,5 @@
+anthropic>=2.25
+ephem>=4.1
+korean-lunar-calendar>=0.3
+hanja>=0.15
+pillow>=10

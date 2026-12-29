@@ -1,0 +1,67 @@
+name: 2. 미리보기 댓글 명령
+
+# 미리보기 이슈에 댓글로  /다시 [요청 사항]  /건너뛰기  /게시
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  parse:
+    # 미리보기 이슈 + 저장소 주인(또는 협업자)의 '/'로 시작하는 댓글만
+    if: >-
+      contains(github.event.issue.labels.*.name, 'preview') &&
+      startsWith(github.event.comment.body, '/') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    outputs:
+      cmd: ${{ steps.p.outputs.cmd }}
+      date: ${{ steps.p.outputs.date }}
+      hint: ${{ steps.p.outputs.hint }}
+    steps:
+      - id: p
+        env:
+          BODY: ${{ github.event.issue.body }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          DATE="$(printf '%s' "$BODY" | grep -oE '<!-- date:[0-9-]+ -->' | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1)"
+          FIRST="$(printf '%s' "$COMMENT" | head -1 | tr -d '\r')"
+          CMD="$(printf '%s' "$FIRST" | awk '{print $1}')"
+          HINT="$(printf '%s' "$FIRST" | cut -s -d' ' -f2-)"
+          echo "date=$DATE" >> "$GITHUB_OUTPUT"
+          echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
+          { echo "hint<<__END__"; printf '%s\n' "$HINT"; echo "__END__"; } >> "$GITHUB_OUTPUT"
+
+  regenerate:
+    needs: parse
+    if: needs.parse.outputs.cmd == '/다시' && needs.parse.outputs.date != ''
+    uses: ./.github/workflows/generate.yml
+    with:
+      date: ${{ needs.parse.outputs.date }}
+      force: true
+      hint: ${{ needs.parse.outputs.hint }}
+      note: "🔄 새로 만들었습니다. 위 본문의 카드를 확인해 주세요."
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  skip:
+    needs: parse
+    if: needs.parse.outputs.cmd == '/건너뛰기' || needs.parse.outputs.cmd == '/게시'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUM: ${{ github.event.issue.number }}
+        run: |
+          gh label create skip --color B60205 --description "이 날은 게시하지 않음" 2>/dev/null || true
+          if [ "${{ needs.parse.outputs.cmd }}" = "/건너뛰기" ]; then
+            gh issue edit "$NUM" --add-label skip
+            gh issue comment "$NUM" --body "⏸️ 이 날은 게시하지 않습니다. 다시 올리려면 \`/게시\` 라고 댓글을 남겨 주세요."
+          else
+            gh issue edit "$NUM" --remove-label skip
+            gh issue comment "$NUM" --body "▶️ 예정대로 아침 7시에 게시합니다."
+          fi

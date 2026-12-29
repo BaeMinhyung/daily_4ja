@@ -1,0 +1,28 @@
+name: 5. 인스타그램 토큰 연장
+
+# 인스타그램 토큰은 60일 뒤 만료되므로 매주 월요일에 연장해서 저장소 Secret을 갱신한다.
+on:
+  schedule:
+    - cron: "17 3 * * 1"  # 매주 월요일 12:17 (KST)
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 토큰 연장
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python -m daily4ja.post --refresh
+
+      - name: Secret 갱신
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          gh secret set IG_ACCESS_TOKEN --repo "${{ github.repository }}" < new_token.txt
+          rm -f new_token.txt

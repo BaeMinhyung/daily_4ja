@@ -1,0 +1,61 @@
+name: 3. 직접 고친 내용 다시 그리기
+
+# data/entries/날짜.json 을 GitHub에서 직접 고쳐 저장하면 카드·캡션·미리보기를 다시 만든다.
+on:
+  push:
+    branches: [main]
+    paths: ["data/entries/**"]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: repo-write
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+
+      - name: 바뀐 날짜 찾아서 다시 그리기
+        id: r
+        run: |
+          DATES="$(git diff --name-only ${{ github.event.before }} ${{ github.sha }} -- data/entries \
+                   | sed -nE 's#data/entries/([0-9-]+)\.json#\1#p' | sort -u | tr '\n' ' ')"
+          echo "바뀐 날짜: $DATES"
+          echo "dates=$DATES" >> "$GITHUB_OUTPUT"
+          for D in $DATES; do
+            [ -f "data/entries/$D.json" ] || continue
+            python - "$D" <<'PY'
+          import json, sys
+          from daily4ja import generate as g
+          d = sys.argv[1]
+          e = json.loads((g.ENTRIES / f"{d}.json").read_text(encoding="utf-8"))
+          errors, warnings = g.validate(e, g.used_hanja(exclude_date=d))
+          if errors:
+              sys.exit("고친 내용에 문제가 있습니다:\n- " + "\n- ".join(errors))
+          g.render(d)
+          p = g.REVIEW / f"{d}.json"
+          r = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+          r.update(method="manual", warnings=warnings, check_notes="")
+          p.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+          PY
+          done
+
+      - name: 저장
+        run: 'scripts/commit_push.sh "카드 다시 그림: ${{ steps.r.outputs.dates }}"'
+
+      - name: 미리보기 고치기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for D in ${{ steps.r.outputs.dates }}; do
+            [ -n "$(scripts/find_issue.sh "$D")" ] && scripts/preview_issue.sh "$D" "✏️ 직접 고친 내용으로 카드를 다시 만들었습니다."
+          done
+          true
