@@ -26,7 +26,10 @@ jobs:
       - name: 바뀐 날짜 찾아서 다시 그리기
         id: r
         run: |
-          DATES="$(git diff --name-only ${{ github.event.before }} ${{ github.sha }} -- data/entries \
+          BEFORE="${{ github.event.before }}"
+          # 저장소에 처음 올린 push는 비교할 이전 커밋이 없으므로 건너뜀
+          if [ -z "${BEFORE//0/}" ]; then echo "dates=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          DATES="$(git diff --name-only "$BEFORE" ${{ github.sha }} -- data/entries \
                    | sed -nE 's#data/entries/([0-9-]+)\.json#\1#p' | sort -u | tr '\n' ' ')"
           echo "바뀐 날짜: $DATES"
           echo "dates=$DATES" >> "$GITHUB_OUTPUT"

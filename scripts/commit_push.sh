@@ -4,7 +4,7 @@ set -euo pipefail
 MSG="$1"
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-git add -A data cards captions posted 2>/dev/null || true
+for p in data cards captions posted; do [ -e "$p" ] && git add -A "$p"; done  # 없는 폴더가 있어도 나머지는 저장
 git diff --cached --quiet && { echo "변경 없음"; exit 0; }
 git commit -m "$MSG"
 for i in 1 2 3 4; do
