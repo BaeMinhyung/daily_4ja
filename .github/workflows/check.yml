@@ -14,16 +14,14 @@ jobs:
           python-version: "3.12"
       - run: pip install -q anthropic
 
-      - name: 등록된 이름 목록 (값은 출력하지 않음)
+      - name: Variables 탭 확인
         env:
-          ALL_SECRETS: ${{ toJSON(secrets) }}
           ALL_VARS: ${{ toJSON(vars) }}
         run: |
           python3 - <<'PY'
           import json, os
-          s = sorted(k for k in json.loads(os.environ["ALL_SECRETS"]) if k != "github_token")
+          s = []
           v = sorted(json.loads(os.environ["ALL_VARS"] or "{}"))
-          print("Secrets 탭에 있는 이름:", s or "없음")
           print("Variables 탭에 있는 이름:", v or "없음")
           for want in ["ANTHROPIC_API_KEY", "IG_ACCESS_TOKEN", "IG_USER_ID"]:
               if want in v:
