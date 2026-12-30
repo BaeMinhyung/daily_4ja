@@ -14,6 +14,25 @@ jobs:
           python-version: "3.12"
       - run: pip install -q anthropic
 
+      - name: 등록된 이름 목록 (값은 출력하지 않음)
+        env:
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+          ALL_VARS: ${{ toJSON(vars) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          s = sorted(k for k in json.loads(os.environ["ALL_SECRETS"]) if k != "github_token")
+          v = sorted(json.loads(os.environ["ALL_VARS"] or "{}"))
+          print("Secrets 탭에 있는 이름:", s or "없음")
+          print("Variables 탭에 있는 이름:", v or "없음")
+          for want in ["ANTHROPIC_API_KEY", "IG_ACCESS_TOKEN", "IG_USER_ID"]:
+              if want in v:
+                  print(f"⚠️ {want} 이(가) Secrets가 아니라 Variables 탭에 등록되어 있습니다")
+              for k in s + v:
+                  if k != want and k.replace(" ", "").replace("-", "_").upper() == want:
+                      print(f"⚠️ '{k}' → 이름을 정확히 {want} 로 바꿔야 합니다")
+          PY
+
       - name: 점검
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
